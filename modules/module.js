@@ -29,7 +29,79 @@ function saveState(state) {
   } catch (e) {}
 }
 
-// Supabase-Client lazy laden (Library ist auf den Modul-Seiten nicht eingebunden)
+// ===== LANGUAGE =====
+function getLang() { return localStorage.getItem('ieg-lang') || 'de'; }
+
+function setModuleLang(l) {
+  localStorage.setItem('ieg-lang', l);
+  updateModuleLangToggle();
+  applyModuleLang();
+}
+
+function updateModuleLangToggle() {
+  const btn = document.getElementById('langToggleBtn');
+  if (btn) btn.textContent = getLang() === 'en' ? 'DE' : 'EN';
+}
+
+function injectModuleLangToggle() {
+  if (document.getElementById('langToggleBtn')) return;
+  const navInner = document.querySelector('.nav-inner') || document.querySelector('.navbar');
+  if (!navInner) return;
+  const btn = document.createElement('button');
+  btn.id = 'langToggleBtn';
+  btn.className = 'lang-toggle-btn';
+  btn.textContent = getLang() === 'en' ? 'DE' : 'EN';
+  btn.onclick = function() { setModuleLang(getLang() === 'en' ? 'de' : 'en'); };
+  navInner.appendChild(btn);
+}
+
+// i18n shorthand
+function mt(de, en) { return getLang() === 'en' ? en : de; }
+
+function getActiveCurriculum() {
+  if (getLang() === 'en' && typeof CURRICULUM_EN !== 'undefined') return CURRICULUM_EN;
+  return CURRICULUM;
+}
+
+function getModuleQuiz() {
+  const cur = getActiveCurriculum();
+  const mod = cur.find(m => m.id === MODULE_ID);
+  return mod ? mod.quiz : (typeof MODULE_QUIZ !== 'undefined' ? MODULE_QUIZ : []);
+}
+
+// ===== APPLY LANGUAGE TO MODULE PAGE =====
+// Called on load and on lang switch. Updates hero, dynamic content, and DE HTML visibility.
+function applyModuleLang() {
+  updateModuleHero();
+  renderDynamicContent();
+  toggleGermanStaticContent();
+}
+
+function updateModuleHero() {
+  const mod = getActiveCurriculum().find(m => m.id === MODULE_ID);
+  if (!mod) return;
+  const titleEl = document.querySelector('.module-hero-title');
+  const ledeEl  = document.querySelector('.module-hero-lede');
+  if (titleEl && mod.title) titleEl.textContent = mod.title;
+  if (ledeEl  && mod.desc)  ledeEl.textContent  = mod.desc;
+}
+
+// Hides or shows the static German HTML nodes inside main.module-content.
+// "Static" = everything that is not #dynamicContent, .exercise-section, .quiz-section, or a script.
+function toggleGermanStaticContent() {
+  const main = document.querySelector('main.module-content');
+  if (!main) return;
+  const hide = getLang() === 'en';
+  Array.from(main.children).forEach(function(el) {
+    if (el.id === 'dynamicContent') return;
+    if (el.classList.contains('exercise-section')) return;
+    if (el.classList.contains('quiz-section')) return;
+    if (el.tagName === 'SCRIPT') return;
+    el.style.display = hide ? 'none' : '';
+  });
+}
+
+// Supabase-Client lazy laden
 let _sbClientPromise = null;
 function getSupabaseClient() {
   if (window.sb) return Promise.resolve(window.sb);
@@ -48,14 +120,14 @@ function getSupabaseClient() {
   return _sbClientPromise;
 }
 
-// Save progress to Supabase (upsert über user_id) — nutzt die offizielle Session
+// Save progress to Supabase (upsert über user_id)
 async function saveProgressToSupabase(state) {
   try {
     const sb = await getSupabaseClient();
     if (!sb) return;
     const sess = await sb.auth.getSession();
     const session = sess && sess.data ? sess.data.session : null;
-    if (!session || !session.user) return; // nicht eingeloggt → nur localStorage
+    if (!session || !session.user) return;
 
     await sb.from('user_progress').upsert({
       user_id:           session.user.id,
@@ -69,17 +141,13 @@ async function saveProgressToSupabase(state) {
   }
 }
 
-// Library vorab laden, damit das Speichern nach dem Quiz sofort bereit ist
+// Library vorab laden
 document.addEventListener('DOMContentLoaded', getSupabaseClient);
 
-// ---------- DYNAMIC CONTENT FROM content.js ----------
-// Lädt Videos, Bilder und Zusatztexte aus content.js (CURRICULUM[MODULE_ID])
-// und fügt sie automatisch in den <div id="dynamicContent"> ein.
+// ---------- DYNAMIC CONTENT FROM content.js / content-en.js ----------
 function renderDynamicContent() {
-  // Sicherstellen, dass CURRICULUM verfügbar ist
-  if (typeof CURRICULUM === 'undefined') return;
-
-  const mod = CURRICULUM.find(m => m.id === MODULE_ID);
+  const cur = getActiveCurriculum();
+  const mod = cur.find(m => m.id === MODULE_ID);
   if (!mod) return;
 
   const container = document.getElementById('dynamicContent');
@@ -90,7 +158,6 @@ function renderDynamicContent() {
   // 1. VIDEOS
   if (mod.videos && mod.videos.length > 0) {
     mod.videos.forEach(video => {
-      // Extract YouTube video ID from embed or watch URL
       const ytMatch = (video.url || '').match(/(?:embed\/|v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
       const watchUrl = video.watchUrl || (ytMatch ? `https://www.youtube.com/watch?v=${ytMatch[1]}` : null);
       const thumbUrl = ytMatch ? `https://img.youtube.com/vi/${ytMatch[1]}/hqdefault.jpg` : null;
@@ -129,22 +196,27 @@ function renderDynamicContent() {
     });
   }
 
-  // 3. ZUSÄTZLICHER LANGER TEXT
-  if (mod.longContent && mod.longContent.trim() && !mod.longContent.includes('<!-- Hier kannst du')) {
+  // 3. EN: inject translated content HTML (hides DE static HTML via toggleGermanStaticContent)
+  if (getLang() === 'en' && mod.content && mod.content.trim()) {
+    html += mod.content;
+  }
+  // DE: inject longContent (optional supplemental text)
+  else if (getLang() !== 'en' && mod.longContent && mod.longContent.trim() && !mod.longContent.includes('<!-- Hier kannst du')) {
     html += mod.longContent;
   }
 
   container.innerHTML = html;
 }
 
-// Beim Laden der Seite: dynamische Inhalte rendern
-document.addEventListener('DOMContentLoaded', renderDynamicContent);
+// Beim Laden der Seite: Sprache anwenden
+document.addEventListener('DOMContentLoaded', function() {
+  injectModuleLangToggle();
+  applyModuleLang();
+});
 
 // ---------- QUIZ ENGINE ----------
 let currentQuiz = null;
 
-// Speichert den laufenden Quiz-Fortschritt (Antworten + aktuelle Frage) pro Modul,
-// damit ein begonnenes Quiz beim Schließen/Verlassen nicht verloren geht.
 const QUIZ_PROGRESS_KEY = 'ieg-academy-quiz-progress-v1';
 
 function loadQuizProgress() {
@@ -176,17 +248,17 @@ function clearQuizProgress() {
 }
 
 function startQuiz() {
-  // Vorhandenen Fortschritt wiederherstellen, falls das Quiz schon begonnen wurde
+  const quiz = getModuleQuiz();
   const saved = loadQuizProgress()[MODULE_ID];
   const validSaved = saved
     && Array.isArray(saved.answers)
-    && saved.answers.length === MODULE_QUIZ.length;
+    && saved.answers.length === quiz.length;
 
   currentQuiz = {
     moduleId: MODULE_ID,
-    questions: MODULE_QUIZ,
+    questions: quiz,
     currentIndex: validSaved ? saved.currentIndex : 0,
-    answers: validSaved ? saved.answers.slice() : new Array(MODULE_QUIZ.length).fill(null)
+    answers: validSaved ? saved.answers.slice() : new Array(quiz.length).fill(null)
   };
 
   document.getElementById('quizModal').classList.add('active');
@@ -225,7 +297,7 @@ function renderQuizQuestion() {
 
   const explanationHtml = answered ? `
     <div class="quiz-explanation">
-      <strong>${userAnswer === q.correct ? '✓ Richtig.' : '✗ Nicht ganz.'}</strong> ${q.explanation}
+      <strong>${userAnswer === q.correct ? mt('✓ Richtig.', '✓ Correct.') : mt('✗ Nicht ganz.', '✗ Not quite.')}</strong> ${q.explanation}
     </div>
   ` : '';
 
@@ -235,22 +307,22 @@ function renderQuizQuestion() {
   const navHtml = `
     <div class="quiz-nav">
       <button class="btn btn-ghost" onclick="prevQuestion()" ${idx === 0 ? 'disabled style="opacity:0.3"' : ''}>
-        ← Zurück
+        ← ${mt('Zurück', 'Back')}
       </button>
       ${answered
         ? (isLast && allAnswered
-            ? `<button class="btn btn-primary" onclick="finishQuiz()">Quiz auswerten →</button>`
-            : `<button class="btn btn-primary" onclick="nextQuestion()" ${idx === total - 1 ? 'disabled style="opacity:0.5"' : ''}>Nächste Frage →</button>`)
-        : `<span style="color:var(--text-faint);font-size:13px;align-self:center;">Wählen Sie eine Antwort</span>`
+            ? `<button class="btn btn-primary" onclick="finishQuiz()">${mt('Quiz auswerten →', 'Evaluate quiz →')}</button>`
+            : `<button class="btn btn-primary" onclick="nextQuestion()" ${idx === total - 1 ? 'disabled style="opacity:0.5"' : ''}>${mt('Nächste Frage →', 'Next question →')}</button>`)
+        : `<span style="color:var(--text-faint);font-size:13px;align-self:center;">${mt('Wählen Sie eine Antwort', 'Select an answer')}</span>`
       }
     </div>
   `;
 
   document.getElementById('quizModalBody').innerHTML = `
     <div class="quiz-header">
-      <div class="quiz-modal-eyebrow">Modul ${String(MODULE_ID).padStart(2, '0')} · Quiz</div>
-      <div class="quiz-title">Frage ${idx + 1} von ${total}</div>
-      <div class="quiz-subtitle">${total} Fragen · Pass-Threshold ${PASS_THRESHOLD}%</div>
+      <div class="quiz-modal-eyebrow">${mt('Modul', 'Module')} ${String(MODULE_ID).padStart(2, '0')} · Quiz</div>
+      <div class="quiz-title">${mt('Frage', 'Question')} ${idx + 1} ${mt('von', 'of')} ${total}</div>
+      <div class="quiz-subtitle">${total} ${mt('Fragen', 'Questions')} · Pass-Threshold ${PASS_THRESHOLD}%</div>
     </div>
     <div class="quiz-progress">${dotsHtml}</div>
     <div class="quiz-question">${q.q}</div>
@@ -291,41 +363,45 @@ function finishQuiz() {
   const percent = Math.round((correct / total) * 100);
   const passed = percent >= PASS_THRESHOLD;
 
-  // Quiz ausgewertet — laufenden Fortschritt verwerfen
   clearQuizProgress();
 
   if (passed) {
     const state = loadState();
     if (!state.completed.includes(MODULE_ID)) state.completed.push(MODULE_ID);
     saveState(state);
-    saveProgressToSupabase(state); // Save progress to Supabase after module quiz passed
+    saveProgressToSupabase(state);
   }
 
-  // Nächstes-Modul-Karte sofort entsperren, falls jetzt bestanden (ohne Reload)
   updateNextModuleLock();
 
-  const title = passed ? 'Modul abgeschlossen' : 'Knapp daneben';
+  const title = passed ? mt('Modul abgeschlossen', 'Module completed') : mt('Knapp daneben', 'Not quite');
   const msg = passed
-    ? `Sie haben Modul ${String(MODULE_ID).padStart(2, '0')} erfolgreich abgeschlossen. Das nächste Kapitel ist nun freigeschaltet.`
-    : `Sie benötigen mindestens ${PASS_THRESHOLD}% zum Bestehen. Sehen Sie sich das Material noch einmal an und versuchen Sie es erneut.`;
+    ? mt(
+        `Sie haben Modul ${String(MODULE_ID).padStart(2, '0')} erfolgreich abgeschlossen. Das nächste Kapitel ist nun freigeschaltet.`,
+        `You have successfully completed Module ${String(MODULE_ID).padStart(2, '0')}. The next chapter is now unlocked.`
+      )
+    : mt(
+        `Sie benötigen mindestens ${PASS_THRESHOLD}% zum Bestehen. Sehen Sie sich das Material noch einmal an und versuchen Sie es erneut.`,
+        `You need at least ${PASS_THRESHOLD}% to pass. Review the material and try again.`
+      );
 
   const nextModuleId = MODULE_ID + 1;
   const hasNext = nextModuleId <= 6;
 
   const actions = passed
     ? (hasNext
-        ? `<a href="modul-${String(nextModuleId).padStart(2, '0')}.html" class="btn btn-primary">Zu Modul ${String(nextModuleId).padStart(2, '0')} →</a>
-           <a href="../index.html#curriculum" class="btn btn-ghost">Zur Übersicht</a>`
-        : `<a href="../index.html#certificate" class="btn btn-primary">Zum Final Examination →</a>
-           <a href="../index.html#curriculum" class="btn btn-ghost">Zur Übersicht</a>`)
-    : `<button class="btn btn-primary" onclick="restartQuiz()">Quiz erneut versuchen</button>
-       <button class="btn btn-ghost" onclick="closeQuiz()">Material erneut lesen</button>`;
+        ? `<a href="modul-${String(nextModuleId).padStart(2, '0')}.html" class="btn btn-primary">${mt('Zu Modul', 'Go to Module')} ${String(nextModuleId).padStart(2, '0')} →</a>
+           <a href="../index.html#curriculum" class="btn btn-ghost">${mt('Zur Übersicht', 'Overview')}</a>`
+        : `<a href="../index.html#certificate" class="btn btn-primary">${mt('Zum Final Examination →', 'To Final Examination →')}</a>
+           <a href="../index.html#curriculum" class="btn btn-ghost">${mt('Zur Übersicht', 'Overview')}</a>`)
+    : `<button class="btn btn-primary" onclick="restartQuiz()">${mt('Quiz erneut versuchen', 'Try quiz again')}</button>
+       <button class="btn btn-ghost" onclick="closeQuiz()">${mt('Material erneut lesen', 'Review material')}</button>`;
 
   document.getElementById('quizModalBody').innerHTML = `
     <div class="quiz-result">
       <div class="quiz-result-icon ${passed ? 'pass' : 'fail'}">${passed ? '✓' : '!'}</div>
       <div class="quiz-result-title">${title}</div>
-      <div class="quiz-result-score">${correct} / ${total} richtig · ${percent}%</div>
+      <div class="quiz-result-score">${correct} / ${total} ${mt('richtig', 'correct')} · ${percent}%</div>
       <div class="quiz-result-msg">${msg}</div>
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">${actions}</div>
     </div>
@@ -352,22 +428,18 @@ function isCurrentModuleCompleted() {
   return Array.isArray(s.completed) && s.completed.indexOf(MODULE_ID) !== -1;
 }
 
-// Sperrt die "Nächstes Modul"-Karte, solange das aktuelle Modul-Quiz
-// nicht mit mindestens PASS_THRESHOLD % bestanden wurde.
 function updateNextModuleLock() {
   const card = document.querySelector('.nav-card-next');
   if (!card) return;
   const threshold = (typeof PASS_THRESHOLD !== 'undefined') ? PASS_THRESHOLD : 70;
 
   if (isCurrentModuleCompleted()) {
-    // freischalten
     card.classList.remove('nav-card-locked');
     if (card.dataset.lockedHref) { card.setAttribute('href', card.dataset.lockedHref); delete card.dataset.lockedHref; }
     card.removeAttribute('aria-disabled');
     const hint = card.querySelector('.nav-card-lock-hint');
     if (hint) hint.remove();
   } else {
-    // sperren: Link deaktivieren + Hinweis anzeigen
     card.classList.add('nav-card-locked');
     card.setAttribute('aria-disabled', 'true');
     const href = card.getAttribute('href');
@@ -375,7 +447,10 @@ function updateNextModuleLock() {
     if (!card.querySelector('.nav-card-lock-hint')) {
       const hint = document.createElement('div');
       hint.className = 'nav-card-lock-hint';
-      hint.textContent = '🔒 Erst nach bestandenem Quiz (≥ ' + threshold + ' %)';
+      hint.textContent = mt(
+        '🔒 Erst nach bestandenem Quiz (≥ ' + threshold + ' %)',
+        '🔒 Complete the quiz first (≥ ' + threshold + '%)'
+      );
       card.appendChild(hint);
     }
   }
@@ -389,7 +464,7 @@ function toggleSolution(btn) {
   var sol = btn.nextElementSibling;
   sol.classList.toggle('visible');
   var isOpen = sol.classList.contains('visible');
-  var label = btn.getAttribute('data-label-open') || 'Musterlösung ausblenden';
-  var labelClosed = btn.getAttribute('data-label-closed') || 'Musterlösung anzeigen';
+  var label = btn.getAttribute('data-label-open') || mt('Musterlösung ausblenden', 'Hide solution');
+  var labelClosed = btn.getAttribute('data-label-closed') || mt('Musterlösung anzeigen', 'Show solution');
   btn.firstChild.textContent = isOpen ? label + ' ' : labelClosed + ' ';
 }

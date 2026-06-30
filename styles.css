@@ -1601,6 +1601,26 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   color: white;
 }
 
+.lang-toggle-btn {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(7,93,228,0.3);
+  background: none;
+  color: var(--ieg-blue);
+  cursor: pointer;
+  transition: all 0.18s ease;
+  flex-shrink: 0;
+}
+.lang-toggle-btn:hover {
+  background: var(--ieg-blue);
+  color: white;
+  border-color: var(--ieg-blue);
+}
+
 @media (max-width: 900px) {
   .nav-user-name { display: none; }
   .nav-right { gap: 8px; }
